@@ -26,8 +26,10 @@ a{color:#a78bfa}summary{font-weight:700}
 <div class="two"><div>Closed trades<b id="closed">0.0000</b></div><div>Open now<b id="open">0.0000</b></div></div></section>
 <div class="row"><button id="tabT">🎯 Snipe</button><button id="tabS">⚙️ Settings</button><button id="tabP">📈 Profit</button></div>
 <div id="trade">
-<section><button id="start">Start sniping</button><div class="two"><button id="stop">Stop buying</button><button id="sell">Sell all</button></div>
-<p id="scan">Scanner idle</p><div id="pos"></div></section>
+<section><button id="start">Start sniping</button><p><label><input id="auto" type="checkbox"> Auto-start when this page opens (paper)</label></p>
+<div class="two"><button id="stop">Stop buying</button><button id="sell">Sell all</button></div>
+<div class="two" style="margin-top:8px"><button id="win">Sell winners</button><button id="lose">Sell losers</button></div>
+<p id="scan">Scanner idle</p><div id="pos"></div><div id="sellbox"></div></section>
 <div id="charts"></div>
 <section><b>Buys and sells</b><div id="tlog">No trades yet this session.</div></section>
 <details><summary>System log</summary><div id="log"></div></details>
@@ -65,7 +67,7 @@ for(const [k,[name,def]] of Object.entries(FIELDS)){
 }
 $("block").value=read("block")||"";
 for(const [id,v] of Object.entries(PRESETS))$(id).onclick=()=>{for(const k in v){$(k).value=v[k];C[k]=v[k]}write("cfg",Object.fromEntries(Object.keys(FIELDS).map(k=>[k,Number($(k).value)])));log("Preset applied:",id.slice(1))};
-let scanned=0,passed=0;const creators=new Set();
+let monitoring=false,heard=0,scanned=0,passed=0;const creators=new Set();
 function passes(v){
  scanned++;const mc=v.marketCapSol,dev=v.solAmount,name=((v.name||"")+" "+(v.symbol||"")).toLowerCase(),who=v.traderPublicKey;
  const repeat=who&&creators.has(who);if(who)creators.add(who);
@@ -166,11 +168,13 @@ function canBuy(mint){
 }
 async function consider(mint,symbol){
  const t0=Date.now();
- let first;
- if(C.mom){await sleep(2000);[first]=await prices([mint])}
- await sleep(Math.max(C.wait,1)*1000);
+ if(C.mom){
+  await sleep(2000);const [first]=await prices([mint]);if(!first)return;
+  let up=false;
+  while(!up&&canBuy(mint)&&Date.now()-t0<Math.max(C.wait,5)*1000){await sleep(3000);const [now]=await prices([mint]);up=!!now&&(now/first-1)*100>=C.mom}
+  if(!up)return log("skip",symbol,"no momentum");
+ }else await sleep(Math.max(C.wait,1)*1000);
  if(!canBuy(mint))return;
- if(C.mom){const [now]=await prices([mint]);if(!first||!now||(now/first-1)*100<C.mom)return log("skip",symbol,"no momentum")}
  if(!await safe(mint).catch(async()=>{await sleep(2000);return safe(mint)}))return log("skip",symbol,"unsafe token");
  await locked(async()=>{
   if(!canBuy(mint)||Date.now()-t0>(C.wait+20)*1000)return;
@@ -184,35 +188,45 @@ async function consider(mint,symbol){
   log("BOUGHT",symbol,mint);trade(`🟢 BUY ${symbol} · ${C.buy} SOL · MC ${mcap(S.positions[mint].px0)}`);
  });
 }
-async function check(mint,force,px){
+async function check(mint,force,px,pct=100){
  const p=S.positions[mint];if(!p)return;
  let amt=p.tokens;
- if(LIVE){amt=await balance(mint);if(amt==="0"){if(Date.now()-p.opened>90000){if(p.unsure){delete S.positions[mint];save()}else close(mint,-p.cost,"missing from wallet")}return}}
+ if(LIVE){amt=await balance(mint);if(force&&amt==="0")trade(`⚠️ ${p.symbol}: no tokens in wallet yet, try again shortly`);if(amt==="0"){if(Date.now()-p.opened>90000){if(p.unsure){delete S.positions[mint];save()}else close(mint,-p.cost,"missing from wallet")}return}}
  const quote=async()=>(await order(mint,SOL,amt,C.slip)).outAmount/1e9;
  const fast=px&&p.px0;
- let value=fast?p.cost*px/p.px0*.97:await quote();
- p.value=value;p.peak=Math.max(p.peak,value);
+ const part=force?pct/100:1;
+ if(part<1){amt=String(BigInt(amt)*BigInt(pct)/100n)}
+ let value=fast?p.cost*px/p.px0*.97:await quote().catch(e=>{if(force&&!LIVE)return (p.value??p.cost)*part;throw e});
+ if(!force){p.value=value;p.peak=Math.max(p.peak,value)}
  const ch=(value/p.cost-1)*100;
- const why=force?"sell all":C.tp&&ch>=C.tp?"take profit":C.sl&&ch<=-C.sl?"stop loss":
+ const why=force?(part<1?`sold ${pct}%`:"manual sell"):C.tp&&ch>=C.tp?"take profit":C.sl&&ch<=-C.sl?"stop loss":
   (p.peak/p.cost-1)*100>=C.trailAt&&value<=p.peak*(1-C.trail/100)?"trailing stop":C.hold&&Date.now()-p.opened>=C.hold*1000?"time limit":null;
  if(!why)return save();
- if(!LIVE&&fast)value=await quote();
+ if(!LIVE&&fast)value=await quote().catch(e=>{if(force)return value*part;throw e});
  if(!LIVE)value-=.0004; // rough network fees, so paper is less flattering
- if(LIVE)try{value=(await swap(mint,SOL,amt,Math.min(C.slip+5*p.fails,30)))/1e9}catch(e){p.fails++;save();return log("SELL FAILED",p.symbol,e.message)}
- close(mint,value-p.cost,why);trade(`🔴 SELL ${p.symbol} · ${((value/p.cost-1)*100).toFixed(0)}% · ${why} · MC ${mcap(px||hist[mint]?.at(-1))}`);log("SOLD",p.symbol,why,((value/p.cost-1)*100).toFixed(0)+"%");
+ if(LIVE){
+  let ok=false;
+  for(let i=0;i<(force?3:1)&&!ok;i++)try{value=(await swap(mint,SOL,amt,Math.min(C.slip+5*p.fails,30)))/1e9;ok=true}catch(e){p.fails++;save();log("SELL FAILED",p.symbol,e.message)}
+  if(!ok)return trade(`⚠️ SELL FAILED ${p.symbol}, still holding`);
+ }
+ const sold=p.cost*part,rest=part<1&&{...p,cost:p.cost-sold,peak:p.peak*(1-part),value:(p.value??p.cost)*(1-part),tokens:String(BigInt(p.tokens)*BigInt(100-pct)/100n),fails:0};
+ p.cost=sold;close(mint,value-sold,why);
+ if(rest){S.positions[mint]=rest;save()}
+ trade(`🔴 SELL ${p.symbol} · ${((value/sold-1)*100).toFixed(0)}% · ${why} · MC ${mcap(px||hist[mint]?.at(-1))}`);log("SOLD",p.symbol,why,((value/sold-1)*100).toFixed(0)+"%");
+ sellBox();
 }
 async function monitor(){
  for(;;){
   const m=Object.keys(S.positions),px=m.length?await prices(m).catch(()=>[]):[];
   for(let i=0;i<m.length;i++)await locked(()=>check(m[i],false,px[i])).catch(e=>log(S.positions[m[i]]?.symbol||"",e.message));
-  draw(m,px);
+  draw(m,px);sellBox();
   await sleep(700);
  }
 }
 function listen(){
  ws=new WebSocket("wss://pumpportal.fun/api/data");
  ws.onopen=()=>{ws.send(JSON.stringify({method:"subscribeNewToken"}));log("Watching new listings")};
- ws.onmessage=e=>{const v=JSON.parse(e.data);if(v.mint&&passes(v)&&pending<6&&canBuy(v.mint)){pending++;consider(v.mint,v.symbol||"?").catch(x=>log("skip:",x.message)).finally(()=>pending--)}};
+ ws.onmessage=e=>{heard=Date.now();const v=JSON.parse(e.data);if(v.mint&&passes(v)&&pending<10&&canBuy(v.mint)){pending++;log("watching",v.symbol||"?");consider(v.mint,v.symbol||"?").catch(x=>log("skip:",x.message)).finally(()=>pending--)}};
  ws.onclose=()=>{if(running)setTimeout(()=>{if(running&&ws.readyState===3)listen()},5000)};
 }
 function b58(s){
@@ -234,12 +248,37 @@ $("start").onclick=()=>{
   if(!$("jkey").value||!$("rpc").value){tab(1);$("setup").open=true;throw Error("Add your API key and RPC URL in Settings")}
   if(live&&!KP){KP=solanaWeb3.Keypair.fromSecretKey(b58($("pk").value.trim()));$("pk").value="";log("Wallet",KP.publicKey.toBase58())}
   write("cfg",C);write("block",$("block").value);write("jkey",$("jkey").value);write("rpc",$("rpc").value);
-  const first=!S;LIVE=live;S=S||read(live?"live":"paper")||{day:"",pnl:0,trades:0,positions:{}};
-  running=true;$("setup").open=false;$("mode").textContent=live?"(LIVE)":"(paper)";newDay();render();keepAwake();listen();if(first)monitor();
+  LIVE=live;S=S||read(live?"live":"paper")||{day:"",pnl:0,trades:0,positions:{}};
+  running=true;heard=Date.now();$("setup").open=false;$("mode").textContent=live?"(LIVE)":"(paper)";newDay();render();keepAwake();listen();if(!monitoring){monitoring=true;monitor()}
  }catch(e){log(e.message);trade("⚠️ "+e.message)}
 };
 $("stop").onclick=()=>{running=false;ws?.close();$("mode").textContent="(exits only)";log("Buying stopped")};
-$("sell").onclick=()=>{if(!S)return;$("stop").onclick();for(const m of Object.keys(S.positions))locked(()=>check(m,true)).catch(e=>log("Sell error:",e.message))};
+function sellCoins(pct,pick=()=>true){
+ if(!S){
+  if($("live").checked)return trade("⚠️ Add your key and tap Start first, so real sells can be signed");
+  S=read("paper");if(!S)return trade("Nothing to sell");LIVE=false;
+  for(const k in FIELDS)C[k]=Number($(k).value);
+ }
+ const list=Object.keys(S.positions).filter(m=>pick(S.positions[m]));
+ if(!list.length)return trade("Nothing to sell");
+ trade(`Selling ${list.length} coin(s)…`);
+ for(const m of list)locked(()=>check(m,true,null,pct)).catch(e=>{trade("⚠️ Sell error: "+e.message);log("Sell error:",e.message)});
+}
+$("sell").onclick=()=>{$("stop").onclick();sellCoins(100)};
+$("win").onclick=()=>sellCoins(100,p=>(p.value??p.cost)>p.cost);
+$("lose").onclick=()=>sellCoins(100,p=>(p.value??p.cost)<=p.cost);
+let boxKey="";
+function sellBox(){
+ const d=S||read($("live").checked?"live":"paper")||{},list=Object.entries(d.positions||{}),key=list.map(x=>x[0]).join();
+ if(key===boxKey)return;boxKey=key;
+ $("sellbox").replaceChildren(...list.map(([m,p])=>{
+  const row=document.createElement("div");row.className="row";
+  const name=document.createElement("b");name.textContent=p.symbol;row.append(name);
+  for(const n of [50,100]){const btn=document.createElement("button");btn.textContent="Sell "+n+"%";btn.onclick=()=>sellCoins(n,x=>x===S.positions[m]);row.append(btn)}
+  return row;
+ }));
+}
+sellBox();
 render();
 $("test").onclick=async()=>{
  const t=async(n,f)=>{try{await f();log("OK:",n)}catch(e){log("FAILED:",n,"-",e.message)}};
@@ -248,4 +287,13 @@ $("test").onclick=async()=>{
  await t("RPC",()=>rpc("getLatestBlockhash",[]));
  await t("new listings feed",()=>new Promise((ok,no)=>{const w=new WebSocket("wss://pumpportal.fun/api/data");const x=setTimeout(()=>{w.close();no(Error("timeout"))},8000);w.onopen=()=>{clearTimeout(x);w.close();ok()};w.onerror=()=>{clearTimeout(x);no(Error("blocked or offline"))}}));
 };
+
+// Reconnect the listing feed if it drops or goes quiet (e.g. after switching apps)
+setInterval(()=>{
+ if(!running||document.hidden||Date.now()-heard<45000)return;
+ heard=Date.now();if(ws){ws.onclose=null;ws.close()}log("Reconnecting feed");listen();
+},5000);
+$("auto").checked=read("auto")===true;
+$("auto").onchange=()=>write("auto",$("auto").checked);
+if($("auto").checked&&$("jkey").value&&$("rpc").value)$("start").onclick();
 </script></body></html>
