@@ -31,7 +31,8 @@ nav{position:fixed;left:0;right:0;bottom:0;display:flex;gap:8px;background:#0b0d
 <details><summary>System log</summary><div id="log"></div></details>
 </div>
 <div id="config" hidden>
-<section><div class="g" id="gMain"></div><label><input id="auto" type="checkbox"> Auto-start on open (paper)</label></section>
+<section><div class="g" id="gMain"></div><label><input id="smart" type="checkbox"> Smart pick (watches about 15 sec first)</label><br>
+<label><input id="auto" type="checkbox"> Auto-start on open (paper)</label></section>
 <details open id="setup"><summary>Keys and wallet</summary>
 <p><label>Jupiter API key<input id="jkey" type="password"></label><label>RPC URL<input id="rpc" type="url"></label>
 <label><input id="live" type="checkbox"> Use real money</label></p>
@@ -153,7 +154,16 @@ async function swap(src,dst,amount,slip){
  log("tx",res.signature);return res.totalOutputAmount||res.outputAmountResult||o.outAmount;
 }
 function canBuy(mint){newDay();return running&&!S.positions[mint]&&!(S.seen||[]).includes(mint)}
-async function consider(mint,symbol){
+// Smart pick: small creator buy, price climbing for 15s, no sharp pullback
+async function looksStrong(mint,symbol,dev){
+ if(dev>3){log("skip",symbol,"creator bought big");return false}
+ await sleep(2000);const seen=[];
+ for(let i=0;i<4&&canBuy(mint);i++){if(i)await sleep(4000);const [px]=await prices([mint]).catch(()=>[]);if(!px)break;seen.push(px)}
+ const ok=seen.length===4&&seen[3]>=seen[0]*1.08&&seen[3]>=Math.max(...seen)*.95;
+ if(!ok)log("skip",symbol,"weak start");return ok;
+}
+async function consider(mint,symbol,dev){
+ if($("smart").checked&&!await looksStrong(mint,symbol,dev))return;
  const lam=Math.round(C.buy*1e9);let q;
  // brand-new coins can take a few seconds to become tradable, so retry
  for(let i=0;i<6&&!q&&canBuy(mint);i++){
@@ -181,7 +191,8 @@ async function check(mint,force,px,pct=100){
  let value=force&&!LIVE?(p.value??p.cost)*part:fast?p.cost*px/p.px0*.97:await quote();
  if(!force){p.value=value;p.peak=Math.max(p.peak,value)}
  const ch=(value/p.cost-1)*100;
- const why=force?(part<1?`sold ${pct}%`:"manual sell"):C.tp&&ch>=C.tp?"take profit":C.sl&&ch<=-C.sl?"stop loss":
+ const crash=fast&&p.lastPx&&px<p.lastPx*.82;if(fast)p.lastPx=px;
+ const why=crash&&!force?"sudden drop":force?(part<1?`sold ${pct}%`:"manual sell"):C.tp&&ch>=C.tp?"take profit":C.sl&&ch<=-C.sl?"stop loss":
   (p.peak/p.cost-1)*100>=C.trailAt&&value<=p.peak*(1-C.trail/100)?"trailing stop":C.hold&&Date.now()-p.opened>=C.hold*1000?"time limit":null;
  if(!why)return save();
  if(!LIVE&&fast&&!force)value=await quote();
@@ -209,7 +220,7 @@ async function monitor(){
 function listen(){
  ws=new WebSocket("wss://pumpportal.fun/api/data");
  ws.onopen=()=>{ws.send(JSON.stringify({method:"subscribeNewToken"}));log("Watching new listings")};
- ws.onmessage=e=>{heard=Date.now();const v=JSON.parse(e.data);if(v.mint&&passes(v)&&pending<5&&canBuy(v.mint)){pending++;log("watching",v.symbol||"?");consider(v.mint,v.symbol||"?").catch(x=>log("skip:",x.message)).finally(()=>pending--)}};
+ ws.onmessage=e=>{heard=Date.now();const v=JSON.parse(e.data);if(v.mint&&passes(v)&&pending<10&&canBuy(v.mint)){pending++;log("watching",v.symbol||"?");consider(v.mint,v.symbol||"?",v.solAmount).catch(x=>log("skip:",x.message)).finally(()=>pending--)}};
  ws.onclose=()=>{if(running)setTimeout(()=>{if(running&&ws.readyState===3)listen()},5000)};
 }
 function b58(s){
@@ -308,6 +319,7 @@ setInterval(()=>{
  heard=Date.now();if(ws){ws.onclose=null;ws.close()}log("Reconnecting feed");listen();
 },5000);
 $("auto").checked=read("auto")===true;
+$("smart").checked=read("smart")!==false;$("smart").onchange=()=>write("smart",$("smart").checked);
 $("auto").onchange=()=>write("auto",$("auto").checked);
 if($("auto").checked&&$("jkey").value&&$("rpc").value)$("start").onclick();
 </script></body></html>
