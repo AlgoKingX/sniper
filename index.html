@@ -29,7 +29,7 @@ a{color:#a78bfa}summary{font-weight:700}
 <section><button id="start">Start sniping</button><p><label><input id="auto" type="checkbox"> Auto-start when this page opens (paper)</label></p>
 <div class="two"><button id="stop">Stop buying</button><button id="sell">Sell all</button></div>
 <div class="two" style="margin-top:8px"><button id="win">Sell winners</button><button id="lose">Sell losers</button></div>
-<p id="scan">Scanner idle</p><div id="pos"></div><div id="sellbox"></div></section>
+<p id="scan">Scanner idle</p><p id="why" style="color:#fbbf24;white-space:pre-wrap"></p><div id="pos"></div><div id="sellbox"></div></section>
 <div id="charts"></div>
 <section><b>Buys and sells</b><div id="tlog">No trades yet this session.</div></section>
 <details><summary>System log</summary><div id="log"></div></details>
@@ -51,22 +51,22 @@ a{color:#a78bfa}summary{font-weight:700}
 <script src="https://cdn.jsdelivr.net/npm/@solana/web3.js@1.98.0/lib/index.iife.min.js"></script>
 <script>
 const $=id=>document.getElementById(id), SOL="So11111111111111111111111111111111111111112", JUP="https://api.jup.ag/swap/v2";
-const FIELDS={buy:["Buy amount SOL",.02],wait:["Watch before buy (sec)",30],mom:["Min rise % (0 = off)",5],slip:["Slippage %",10],
- minMc:["Min market cap SOL",0],maxMc:["Max market cap SOL (0 = any)",0],maxDev:["Max creator buy SOL (0 = any)",3],trip:["Max round-trip loss %",12],
+const FIELDS={buy:["Buy amount SOL",.02],wait:["Watch before buy (sec)",30],mom:["Min rise % (0 = off)",2],slip:["Slippage %",10],
+ minMc:["Min market cap SOL",0],maxMc:["Max market cap SOL (0 = any)",0],maxDev:["Max creator buy SOL (0 = any)",5],trip:["Max round-trip loss %",15],
  tp:["Take profit %",50],sl:["Stop loss %",25],trailAt:["Trail starts %",25],trail:["Trail drop %",15],hold:["Max hold (sec)",600],
  maxOpen:["Max open coins",2],maxDay:["Max buys/day",50],dayLoss:["Daily loss limit SOL",.08]};
 const GROUP={gSnipe:"buy wait mom slip",gFilter:"minMc maxMc maxDev trip",gExit:"tp sl trailAt trail hold",gLimit:"maxOpen maxDay dayLoss"};
-const PRESETS={pCareful:{wait:45,mom:10,slip:10,maxDev:2,trip:10,tp:40,sl:20,hold:300},pBalanced:{wait:15,mom:5,slip:12,maxDev:3,trip:12,tp:50,sl:25,hold:600},pInstant:{wait:0,mom:0,slip:20,maxDev:2,trip:20,tp:60,sl:30,hold:120}};
+const PRESETS={pCareful:{wait:45,mom:10,slip:10,maxDev:2,trip:10,tp:40,sl:20,hold:300},pBalanced:{wait:30,mom:2,slip:12,maxDev:5,trip:15,tp:50,sl:25,hold:600},pInstant:{wait:0,mom:0,slip:20,maxDev:2,trip:20,tp:60,sl:30,hold:120}};
 const read=k=>{try{return JSON.parse(localStorage.getItem(k))}catch{return null}};
 const write=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{log("Could not save state")}};
-const saved=read("cfg")||{};
+const saved=read("cfg2")||{};
 for(const [k,[name,def]] of Object.entries(FIELDS)){
  const l=document.createElement("label");l.textContent=name;
  const i=document.createElement("input");i.id=k;i.type="number";i.step="any";i.value=saved[k]??def;
  l.append(i);$(Object.keys(GROUP).find(g=>GROUP[g].split(" ").includes(k))).append(l);
 }
 $("block").value=read("block")||"";
-for(const [id,v] of Object.entries(PRESETS))$(id).onclick=()=>{for(const k in v){$(k).value=v[k];C[k]=v[k]}write("cfg",Object.fromEntries(Object.keys(FIELDS).map(k=>[k,Number($(k).value)])));log("Preset applied:",id.slice(1))};
+for(const [id,v] of Object.entries(PRESETS))$(id).onclick=()=>{for(const k in v){$(k).value=v[k];C[k]=v[k]}write("cfg2",Object.fromEntries(Object.keys(FIELDS).map(k=>[k,Number($(k).value)])));log("Preset applied:",id.slice(1))};
 let monitoring=false,heard=0,scanned=0,passed=0;const creators=new Set();
 function passes(v){
  scanned++;const mc=v.marketCapSol,dev=v.solAmount,name=((v.name||"")+" "+(v.symbol||"")).toLowerCase(),who=v.traderPublicKey;
@@ -96,7 +96,19 @@ function draw(mints,px){
   box.append(head,g,a);return box;
  }));
 }
-function log(...a){$("log").textContent=(new Date().toLocaleTimeString()+" "+a.join(" ")+"\n"+$("log").textContent).slice(0,6000)}
+const reasons={};
+function why(){
+ let t="";
+ if(S&&running){const p=Object.values(S.positions),risk=p.reduce((n,x)=>n+x.cost,0);
+  if(p.length>=C.maxOpen)t=`Paused: ${p.length} coins open (max ${C.maxOpen}). Sell one or raise the limit.`;
+  else if(C.maxDay&&S.trades>=C.maxDay)t=`Paused: daily buy limit reached (${C.maxDay}).`;
+  else if(C.dayLoss&&-S.pnl+risk+C.buy>C.dayLoss)t="Paused: daily loss limit reached.";
+ }
+ const top=Object.entries(reasons).sort((x,y)=>y[1]-x[1]).slice(0,4).map(([k,n])=>`${n}× ${k}`);
+ $("why").textContent=[t,top.length?"Skipped: "+top.join(" · "):""].filter(Boolean).join("\n");
+}
+function log(...a){
+ if(a[0]==="skip"||a[0]==="skip:"){const r=String(a[a.length-1]).slice(0,60);reasons[r]=(reasons[r]||0)+1}$("log").textContent=(new Date().toLocaleTimeString()+" "+a.join(" ")+"\n"+$("log").textContent).slice(0,6000)}
 const save=()=>{write(LIVE?"live":"paper",S);render();stats()};
 function close(mint,pnl,why){
  const p=S.positions[mint];S.pnl+=pnl;
@@ -169,7 +181,7 @@ function canBuy(mint){
 async function consider(mint,symbol){
  const t0=Date.now();
  if(C.mom){
-  await sleep(2000);const [first]=await prices([mint]);if(!first)return;
+  await sleep(2000);const [first]=await prices([mint]);if(!first)return log("skip",symbol,"no price data");
   let up=false;
   while(!up&&canBuy(mint)&&Date.now()-t0<Math.max(C.wait,5)*1000){await sleep(3000);const [now]=await prices([mint]);up=!!now&&(now/first-1)*100>=C.mom}
   if(!up)return log("skip",symbol,"no momentum");
@@ -247,7 +259,7 @@ $("start").onclick=()=>{
   for(const k in FIELDS){C[k]=Number($(k).value);if(!(C[k]>=0))throw Error("Check the settings")}
   if(!$("jkey").value||!$("rpc").value){tab(1);$("setup").open=true;throw Error("Add your API key and RPC URL in Settings")}
   if(live&&!KP){KP=solanaWeb3.Keypair.fromSecretKey(b58($("pk").value.trim()));$("pk").value="";log("Wallet",KP.publicKey.toBase58())}
-  write("cfg",C);write("block",$("block").value);write("jkey",$("jkey").value);write("rpc",$("rpc").value);
+  write("cfg2",C);write("block",$("block").value);write("jkey",$("jkey").value);write("rpc",$("rpc").value);
   LIVE=live;S=S||read(live?"live":"paper")||{day:"",pnl:0,trades:0,positions:{}};
   running=true;heard=Date.now();$("setup").open=false;$("mode").textContent=live?"(LIVE)":"(paper)";newDay();render();keepAwake();listen();if(!monitoring){monitoring=true;monitor()}
  }catch(e){log(e.message);trade("⚠️ "+e.message)}
@@ -290,6 +302,7 @@ $("test").onclick=async()=>{
 
 // Reconnect the listing feed if it drops or goes quiet (e.g. after switching apps)
 setInterval(()=>{
+ why();
  if(!running||document.hidden||Date.now()-heard<45000)return;
  heard=Date.now();if(ws){ws.onclose=null;ws.close()}log("Reconnecting feed");listen();
 },5000);
