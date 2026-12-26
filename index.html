@@ -40,6 +40,7 @@ nav{position:fixed;left:0;right:0;bottom:0;display:flex;gap:8px;background:#0b0d
 <button id="test">Test connection</button></details>
 </div>
 <div id="profit" hidden><section><div id="pmode"></div><div id="total" style="font-size:34px;font-weight:700"></div><div id="stats"></div></section>
+<section><button id="reset">Reset paper results</button></section>
 <section><div id="hist">No closed trades yet.</div></section></div>
 <nav><button id="tabT">SNIPE</button><button id="tabS">SETTINGS</button><button id="tabP">PROFIT</button></nav>
 <script src="https://cdn.jsdelivr.net/npm/@solana/web3.js@1.98.0/lib/index.iife.min.js"></script>
@@ -56,7 +57,7 @@ for(const [k,[name,def]] of Object.entries(FIELDS)){
  l.append(i);$(Object.keys(GROUP).find(g=>GROUP[g].split(" ").includes(k))).append(l);
 }
 for(const [id,v] of Object.entries(PRESETS))$(id).onclick=()=>{for(const k in v){$(k).value=v[k];C[k]=v[k]}write("cfg3",Object.fromEntries(Object.keys(FIELDS).map(k=>[k,Number($(k).value)])));log("Preset applied:",id.slice(1))};
-let monitoring=false,heard=0,scanned=0,passed=0;const creators=new Set();
+const pool=new Set();let monitoring=false,heard=0,scanned=0,passed=0;const creators=new Set();
 function passes(){scanned++;$("scan").textContent=`Scanned ${scanned} launches`;return true}
 $("jkey").value=read("jkey")||"";$("rpc").value=read("rpc")||"";
 
@@ -91,7 +92,7 @@ function log(...a){
 const save=()=>{write(LIVE?"live":"paper",S);render();stats()};
 function close(mint,pnl,why){
  const p=S.positions[mint];S.pnl+=pnl;
- (S.history=S.history||[]).unshift({s:p.symbol,pnl,pct:pnl/p.cost*100,why,t:Date.now()});
+ (S.history=S.history||[]).unshift({s:p.symbol,score:p.score,pnl,pct:pnl/p.cost*100,why,t:Date.now()});
  S.history=S.history.slice(0,500);S.total=(S.total||0)+pnl;S.count=(S.count||0)+1;S.wins=(S.wins||0)+(pnl>0?1:0);
  delete S.positions[mint];save();
 }
@@ -101,8 +102,10 @@ function stats(){
  $("total").textContent=(total>0?"+":"")+total.toFixed(4)+" SOL";
  $("total").style.color=total>0?"#16a34a":total<0?"#dc2626":"";
  $("stats").textContent=`Today ${(d.day===new Date().toDateString()?d.pnl:0).toFixed(4)} · ${n} closed · ${n?Math.round((d.wins||0)/n*100):0}% wins`;
- $("hist").textContent=(d.history||[]).map(h=>`${h.pnl>0?"🟢":"🔴"} ${h.s}  ${h.pct.toFixed(0)}%  ${h.pnl.toFixed(4)} SOL · ${h.why}`).join("\n")||"No closed trades yet.";
+ $("hist").textContent=(d.history||[]).map(h=>`${h.pnl>0?"🟢":"🔴"} ${h.s}  ${h.pct.toFixed(0)}%  ${h.pnl.toFixed(4)} SOL · ${h.why}${h.score?" · score "+h.score:""}`).join("\n")||"No closed trades yet.";
  $("hist").style.whiteSpace="pre-wrap";
+ const h=d.history||[],w=h.filter(x=>x.pnl>0),l=h.filter(x=>x.pnl<=0),avg=a=>a.length?(a.reduce((t,x)=>t+x.pnl,0)/a.length).toFixed(4):"0";
+ if(h.length)$("stats").textContent+=` · avg win ${avg(w)} · avg loss ${avg(l)} · without best trade ${(h.reduce((t,x)=>t+x.pnl,0)-Math.max(0,...h.map(x=>x.pnl))).toFixed(4)}`;
 }
 const tab=n=>{$("trade").hidden=n!==0;$("config").hidden=n!==1;$("profit").hidden=n!==2;stats()};
 $("tabT").onclick=()=>tab(0);$("tabS").onclick=()=>tab(1);$("tabP").onclick=()=>tab(2);$("live").onchange=()=>{stats();render()};
@@ -160,10 +163,20 @@ async function looksStrong(mint,symbol,dev){
  await sleep(2000);const seen=[];
  for(let i=0;i<4&&canBuy(mint);i++){if(i)await sleep(4000);const [px]=await prices([mint]).catch(()=>[]);if(!px)break;seen.push(px)}
  const ok=seen.length===4&&seen[3]>=seen[0]*1.08&&seen[3]>=Math.max(...seen)*.95;
- if(!ok)log("skip",symbol,"weak start");return ok;
+ if(!ok){log("skip",symbol,"weak start");return false}
+ // score 1-99: size of the rise, minus any pullback from the high
+ const rise=(seen[3]/seen[0]-1)*100,dip=(1-seen[3]/Math.max(...seen))*100;
+ return Math.round(Math.max(1,Math.min(99,rise-dip*3)));
 }
 async function consider(mint,symbol,dev){
- if($("smart").checked&&!await looksStrong(mint,symbol,dev))return;
+ let score=0;
+ if($("smart").checked){
+  score=await looksStrong(mint,symbol,dev);if(!score)return;
+  // hold briefly so launches that qualify together compete; only the top score buys
+  const me={score};pool.add(me);await sleep(5000);
+  const beaten=[...pool].some(x=>x.score>me.score);setTimeout(()=>pool.delete(me),1000);
+  if(beaten)return log("skip",symbol,"a stronger coin won");
+ }
  const lam=Math.round(C.buy*1e9);let q;
  // brand-new coins can take a few seconds to become tradable, so retry
  for(let i=0;i<6&&!q&&canBuy(mint);i++){
@@ -174,10 +187,10 @@ async function consider(mint,symbol,dev){
  await locked(async()=>{
   if(!canBuy(mint))return;
   if(LIVE&&(await rpc("getBalance",[KP.publicKey.toBase58()])).value/1e9<C.buy+.01)return log("skip",symbol,"wallet balance too low");
-  S.positions[mint]={symbol,tokens:q.outAmount,cost:C.buy,peak:C.buy,opened:Date.now(),fails:0};S.trades++;S.seen=[mint,...(S.seen||[])].slice(0,300);save();
+  S.positions[mint]={symbol,tokens:q.outAmount,score,cost:C.buy,peak:C.buy,opened:Date.now(),fails:0};S.trades++;S.seen=[mint,...(S.seen||[])].slice(0,300);save();
   if(LIVE)try{await swap(SOL,mint,lam,C.slip)}catch(e){log("skip",symbol,"buy unconfirmed: "+e.message);S.positions[mint].unsure=true}
   S.positions[mint].px0=(await prices([mint]).catch(()=>[]))[0];save();
-  log("BOUGHT",symbol,mint);trade(`🟢 BUY ${symbol} · ${C.buy} SOL · MC ${mcap(S.positions[mint].px0)}`);
+  log("BOUGHT",symbol,mint);trade(`🟢 BUY ${symbol}${score?" (score "+score+")":""} · ${C.buy} SOL · MC ${mcap(S.positions[mint].px0)}`);
  });
 }
 async function check(mint,force,px,pct=100){
@@ -304,6 +317,12 @@ function sellBox(){
 }
 sellBox();
 render();
+let wipe=0;
+$("reset").onclick=()=>{
+ if(Date.now()-wipe>5000){wipe=Date.now();$("reset").textContent="Tap again to erase paper results";return}
+ try{localStorage.removeItem("paper")}catch{}
+ location.reload();
+};
 $("test").onclick=async()=>{
  const t=async(n,f)=>{try{await f();log("OK:",n)}catch(e){log("FAILED:",n,"-",e.message)}};
  await t("wallet library",async()=>{if(!window.solanaWeb3)throw Error("not loaded")});
