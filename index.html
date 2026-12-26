@@ -14,8 +14,22 @@ button{width:100%;margin-top:8px;font-weight:600;background:#8883;color:var(--fg
 .g{display:grid;grid-template-columns:1fr 1fr;gap:0 10px;font-size:13px;align-items:end}
 #log{font:12px ui-monospace,monospace;white-space:pre-wrap;word-break:break-all;max-height:240px;overflow:auto}
 h2{margin:0 0 12px}summary{font-weight:600}
+:root{--bg:#f3f4f8;--card:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#07070d;--card:#13131f}}
+section,details{border:1px solid #8b5cf633;border-radius:20px}
+h2{display:flex;justify-content:space-between;align-items:center;letter-spacing:3px}
+#mode{font-size:12px;letter-spacing:0;padding:5px 10px;border-radius:99px;background:#8b5cf633}
+#hero{background:linear-gradient(135deg,#6d28d9,#0e7490);color:#fff;text-align:center}
+#net{font-size:42px;font-weight:800;margin:4px 0}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+.two div{background:#0004;border-radius:12px;padding:8px;font-size:12px}
+.two b{display:block;font-size:18px}
+#pos{white-space:pre-wrap;line-height:1.7}
+#start{background:linear-gradient(90deg,#16a34a,#059669)}
 </style></head><body>
-<h2>Sniper <span id="mode">(stopped)</span></h2>
+<h2>⚡ SNIPER <span id="mode">(stopped)</span></h2>
+<section id="hero"><div id="hlabel">Paper profit</div><div id="net">0.0000 SOL</div>
+<div class="two"><div>Closed trades<b id="closed">0.0000</b></div><div>Open now<b id="open">0.0000</b></div></div></section>
 <div style="display:flex;gap:8px;margin-bottom:12px"><button id="tabT">Trade</button><button id="tabP">Profit</button></div>
 <div id="profit" hidden>
 <section style="text-align:center"><div id="pmode"></div><div id="total" style="font-size:34px;font-weight:700">0.0000 SOL</div><div id="stats"></div></section>
@@ -24,7 +38,7 @@ h2{margin:0 0 12px}summary{font-weight:600}
 <div id="trade">
 <section><div id="pos">Not running. Keep this page on screen while it trades.</div>
 <button id="start">Start</button><button id="stop">Stop buying</button><button id="sell">Sell all</button></section>
-<details open><summary>Setup</summary>
+<details open id="setup"><summary>Setup</summary>
 <p><label>Jupiter API key<input id="jkey" type="password"></label>
 <label>RPC URL<input id="rpc" type="url" placeholder="https://…"></label>
 <label><input id="live" type="checkbox"> Use real money</label></p>
@@ -71,8 +85,16 @@ function stats(){
  $("hist").style.whiteSpace="pre-wrap";
 }
 const tab=p=>{$("profit").hidden=!p;$("trade").hidden=p;stats()};
-$("tabT").onclick=()=>tab(false);$("tabP").onclick=()=>tab(true);$("live").onchange=stats;
-function render(){$("pos").textContent=S?`Today: ${S.pnl.toFixed(4)} SOL, ${S.trades} trades. Open: ${Object.values(S.positions).map(p=>p.symbol+" "+(((p.value??p.cost)/p.cost-1)*100).toFixed(0)+"%").join(", ")||"none"}`:""}
+$("tabT").onclick=()=>tab(false);$("tabP").onclick=()=>tab(true);$("live").onchange=()=>{stats();render()};
+const fmt=n=>(n>0?"+":"")+n.toFixed(4);
+function render(){
+ const live=S?LIVE:$("live").checked,d=S||read(live?"live":"paper")||{},p=Object.values(d.positions||{});
+ const done=d.total||0,open=p.reduce((n,x)=>n+((x.value??x.cost)-x.cost),0);
+ $("hlabel").textContent=live?"Real profit (before fees)":"Paper profit (simulated)";
+ $("net").textContent=fmt(done+open)+" SOL";$("closed").textContent=fmt(done);$("open").textContent=fmt(open);
+ const today=d.day===new Date().toDateString();
+ $("pos").textContent=`Today ${fmt(today?d.pnl:0)} SOL · ${today?d.trades:0} buys\n`+(p.map(x=>`${(x.value??x.cost)>=x.cost?"🟢":"🔴"} ${x.symbol}  ${(((x.value??x.cost)/x.cost-1)*100).toFixed(0)}%`).join("\n")||"No open positions");
+}
 function newDay(){const d=new Date().toDateString();if(S.day!==d){Object.assign(S,{day:d,pnl:0,trades:0});save()}}
 
 async function jup(path,opt={}){
@@ -108,9 +130,12 @@ function canBuy(mint){
  return running&&!S.positions[mint]&&p.length<C.maxOpen&&S.trades<C.maxDay&&-S.pnl+risk+C.buy<=C.dayLoss;
 }
 async function consider(mint,symbol){
+ const t0=Date.now();
  await sleep(C.wait*1000);
+ if(!canBuy(mint))return;
+ if(!await safe(mint))return log("skip",symbol,"unsafe token");
  await locked(async()=>{
-  if(!canBuy(mint)||!await safe(mint))return;
+  if(!canBuy(mint)||Date.now()-t0>(C.wait+20)*1000)return;
   const lam=Math.round(C.buy*1e9),q=await order(SOL,mint,lam,C.slip),back=await order(mint,SOL,q.outAmount,C.slip);
   if(1-back.outAmount/lam>C.trip/100)return log("skip",symbol,"costly round trip");
   if(LIVE&&(await rpc("getBalance",[KP.publicKey.toBase58()])).value/1e9<C.buy+.03)return log("Balance too low");
@@ -145,7 +170,7 @@ async function monitor(){
 function listen(){
  ws=new WebSocket("wss://pumpportal.fun/api/data");
  ws.onopen=()=>{ws.send(JSON.stringify({method:"subscribeNewToken"}));log("Watching new listings")};
- ws.onmessage=e=>{const v=JSON.parse(e.data);if(v.mint&&pending<2&&canBuy(v.mint)){pending++;consider(v.mint,v.symbol||"?").catch(x=>log("skip:",x.message)).finally(()=>pending--)}};
+ ws.onmessage=e=>{const v=JSON.parse(e.data);if(v.mint&&pending<6&&canBuy(v.mint)){pending++;consider(v.mint,v.symbol||"?").catch(x=>log("skip:",x.message)).finally(()=>pending--)}};
  ws.onclose=()=>{if(running)setTimeout(()=>{if(running&&ws.readyState===3)listen()},5000)};
 }
 function b58(s){
@@ -168,11 +193,12 @@ $("start").onclick=()=>{
   if(live&&!KP){KP=solanaWeb3.Keypair.fromSecretKey(b58($("pk").value.trim()));$("pk").value="";log("Wallet",KP.publicKey.toBase58())}
   write("cfg",C);write("jkey",$("jkey").value);write("rpc",$("rpc").value);
   const first=!S;LIVE=live;S=S||read(live?"live":"paper")||{day:"",pnl:0,trades:0,positions:{}};
-  running=true;$("mode").textContent=live?"(LIVE)":"(paper)";newDay();render();keepAwake();listen();if(first)monitor();
+  running=true;$("setup").open=false;$("mode").textContent=live?"(LIVE)":"(paper)";newDay();render();keepAwake();listen();if(first)monitor();
  }catch(e){log(e.message)}
 };
 $("stop").onclick=()=>{running=false;ws?.close();$("mode").textContent="(exits only)";log("Buying stopped")};
 $("sell").onclick=()=>{if(!S)return;$("stop").onclick();for(const m of Object.keys(S.positions))locked(()=>check(m,true)).catch(e=>log("Sell error:",e.message))};
+render();
 $("test").onclick=async()=>{
  const t=async(n,f)=>{try{await f();log("OK:",n)}catch(e){log("FAILED:",n,"-",e.message)}};
  await t("wallet library",async()=>{if(!window.solanaWeb3)throw Error("not loaded")});
