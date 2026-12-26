@@ -4,76 +4,59 @@
 <title>Sniper</title>
 <style>
 :root{color-scheme:dark;font:16px -apple-system,sans-serif}
-body{margin:0 auto;max-width:460px;background:#07070d;color:#f4f4f8;padding:max(16px,env(safe-area-inset-top)) 14px 100px}
-section,details{background:#12121c;border:1px solid #8b5cf633;border-radius:20px;padding:14px;margin-bottom:12px}
-h2{display:flex;justify-content:space-between;align-items:center;letter-spacing:3px;margin:0 0 12px}
-#mode{font-size:12px;letter-spacing:0;padding:6px 12px;border-radius:99px;background:#8b5cf640}
-input,button{font:inherit;box-sizing:border-box;border:0;border-radius:12px;padding:12px}
-input:not([type=checkbox]){width:100%;margin:4px 0 10px;background:#07070d;color:#fff}
-button{width:100%;font-weight:700;background:#ffffff14;color:#fff}
-#hero{background:linear-gradient(135deg,#6d28d9,#0e7490);text-align:center}
-#net{font-size:42px;font-weight:800}
-.two,.g,.row{display:grid;grid-template-columns:1fr 1fr;gap:8px}.row{grid-template-columns:1fr 1fr 1fr;margin-bottom:12px}
-.g{font-size:13px;align-items:end;margin-top:8px}
-.two div{background:#0004;border-radius:12px;padding:8px;font-size:12px}.two b{display:block;font-size:18px}
-#start{background:linear-gradient(90deg,#16a34a,#059669);font-size:20px;padding:16px;margin-bottom:8px}#sell{background:#dc2626}
-#pos,#hist,#log,#tlog{white-space:pre-wrap;line-height:1.6}
-#log{font:11px ui-monospace,monospace;word-break:break-all;max-height:200px;overflow:auto}
-a{color:#a78bfa}summary{font-weight:700}
+body{margin:0 auto;max-width:440px;background:#0b0d12;color:#eef0f6;padding:max(16px,env(safe-area-inset-top)) 16px 110px}
+section,details{background:#151923;border-radius:22px;padding:16px;margin-bottom:12px}
+h2{display:flex;justify-content:space-between;align-items:center;margin:0 4px 14px;font-size:20px}
+#mode{font-size:12px;background:#ffffff12;border-radius:99px;padding:5px 12px}
+#hero{text-align:center;padding:26px 16px;background:radial-gradient(circle at top,#27305a,#151923 75%)}
+#hlabel,#scan{color:#9aa3b8;font-size:13px}#net{font-size:44px;font-weight:800;margin:6px 0}
+.two,.g{display:grid;grid-template-columns:1fr 1fr;gap:8px}.row{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:8px;align-items:center}
+input,button{font:inherit;box-sizing:border-box;border:0;border-radius:14px;padding:13px;color:inherit}
+input:not([type=checkbox]){width:100%;margin:4px 0 10px;background:#0b0d12}button{width:100%;background:#222837;font-weight:600}
+#start{background:#6c7cff;font-size:18px;padding:17px;margin-bottom:8px}#sell{background:#ff4d6a;margin-top:8px;padding:16px}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;gap:8px;background:#0b0d12ee;padding:10px 16px calc(10px + env(safe-area-inset-bottom))}
+#pos,#hist,#log,#tlog{white-space:pre-wrap;line-height:1.7}#log{font:11px ui-monospace,monospace;word-break:break-all;max-height:200px;overflow:auto}
+#why{color:#ffc65c;font-size:13px;white-space:pre-wrap}a{color:#8f9bff}
 </style></head><body>
-<h2>⚡ SNIPER <span id="mode">(stopped)</span></h2>
+<h2>⚡ Sniper<span id="mode">(stopped)</span></h2>
 <section id="hero"><div id="hlabel">Paper profit</div><div id="net">0.0000 SOL</div>
-<div class="two"><div>Closed trades<b id="closed">0.0000</b></div><div>Open now<b id="open">0.0000</b></div></div></section>
-<div class="row"><button id="tabT">🎯 Snipe</button><button id="tabS">⚙️ Settings</button><button id="tabP">📈 Profit</button></div>
+<div class="two"><div>closed <b id="closed">0.0000</b></div><div>open <b id="open">0.0000</b></div></div></section>
 <div id="trade">
-<section><button id="start">Start sniping</button><p><label><input id="auto" type="checkbox"> Auto-start when this page opens (paper)</label></p>
-<div class="two"><button id="stop">Stop buying</button><button id="sell">Sell all</button></div>
-<div class="two" style="margin-top:8px"><button id="win">Sell winners</button><button id="lose">Sell losers</button></div>
-<p id="scan">Scanner idle</p><p id="why" style="color:#fbbf24;white-space:pre-wrap"></p><div id="pos"></div><div id="sellbox"></div></section>
+<section><button id="start">Start sniping</button><div class="two"><button id="stop">Stop buying</button><button id="win">Sell winners</button><button id="lose">Sell losers</button></div>
+<button id="sell">Sell all holdings</button>
+<div id="scan">Scanner idle</div><div id="why"></div></section>
+<section><div id="pos"></div><div id="sellbox"></div></section>
 <div id="charts"></div>
-<section><b>Buys and sells</b><div id="tlog">No trades yet this session.</div></section>
+<section><b>TRADES</b><div id="tlog">No trades yet this session.</div></section>
 <details><summary>System log</summary><div id="log"></div></details>
 </div>
 <div id="config" hidden>
-<div class="row"><button id="pCareful">Careful</button><button id="pBalanced">Balanced</button><button id="pInstant">Instant</button></div>
-<section><b>Snipe</b><div class="g" id="gSnipe"></div></section>
-<section><b>Launch filters</b><div class="g" id="gFilter"></div><label>Skip names containing (comma separated)<input id="block"></label></section>
-<section><b>Exits</b><div class="g" id="gExit"></div></section>
-<section><b>Limits (0 = off for daily limits)</b><div class="g" id="gLimit"></div></section>
+<section><div class="g" id="gMain"></div><label><input id="auto" type="checkbox"> Auto-start on open (paper)</label></section>
 <details open id="setup"><summary>Keys and wallet</summary>
 <p><label>Jupiter API key<input id="jkey" type="password"></label><label>RPC URL<input id="rpc" type="url"></label>
 <label><input id="live" type="checkbox"> Use real money</label></p>
 <label>Burner private key (real money only)<input id="pk" type="password" autocomplete="off"></label>
 <button id="test">Test connection</button></details>
 </div>
-<div id="profit" hidden><section style="text-align:center"><div id="pmode"></div><div id="total" style="font-size:34px;font-weight:700"></div><div id="stats"></div></section>
+<div id="profit" hidden><section><div id="pmode"></div><div id="total" style="font-size:34px;font-weight:700"></div><div id="stats"></div></section>
 <section><div id="hist">No closed trades yet.</div></section></div>
+<nav><button id="tabT">SNIPE</button><button id="tabS">SETTINGS</button><button id="tabP">PROFIT</button></nav>
 <script src="https://cdn.jsdelivr.net/npm/@solana/web3.js@1.98.0/lib/index.iife.min.js"></script>
 <script>
 const $=id=>document.getElementById(id), SOL="So11111111111111111111111111111111111111112", JUP="https://api.jup.ag/swap/v2";
-const FIELDS={buy:["Buy amount SOL",.02],wait:["Watch before buy (sec)",30],mom:["Min rise % (0 = off)",2],slip:["Slippage %",10],
- minMc:["Min market cap SOL",0],maxMc:["Max market cap SOL (0 = any)",0],maxDev:["Max creator buy SOL (0 = any)",5],trip:["Max round-trip loss %",15],
- tp:["Take profit %",50],sl:["Stop loss %",25],trailAt:["Trail starts %",25],trail:["Trail drop %",15],hold:["Max hold (sec)",600],
- maxOpen:["Max open coins",2],maxDay:["Max buys/day",50],dayLoss:["Daily loss limit SOL",.08]};
-const GROUP={gSnipe:"buy wait mom slip",gFilter:"minMc maxMc maxDev trip",gExit:"tp sl trailAt trail hold",gLimit:"maxOpen maxDay dayLoss"};
-const PRESETS={pCareful:{wait:45,mom:10,slip:10,maxDev:2,trip:10,tp:40,sl:20,hold:300},pBalanced:{wait:30,mom:2,slip:12,maxDev:5,trip:15,tp:50,sl:25,hold:600},pInstant:{wait:0,mom:0,slip:20,maxDev:2,trip:20,tp:60,sl:30,hold:120}};
+const FIELDS={buy:["Buy amount SOL",.02],slip:["Slippage %",15],tp:["Take profit % (0 = off)",50],sl:["Stop loss % (0 = off)",25],hold:["Sell after sec (0 = off)",600]};
+const GROUP={gMain:"buy slip tp sl hold"},PRESETS={};
 const read=k=>{try{return JSON.parse(localStorage.getItem(k))}catch{return null}};
 const write=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{log("Could not save state")}};
-const saved=read("cfg2")||{};
+const saved=read("cfg3")||{};
 for(const [k,[name,def]] of Object.entries(FIELDS)){
  const l=document.createElement("label");l.textContent=name;
  const i=document.createElement("input");i.id=k;i.type="number";i.step="any";i.value=saved[k]??def;
  l.append(i);$(Object.keys(GROUP).find(g=>GROUP[g].split(" ").includes(k))).append(l);
 }
-$("block").value=read("block")||"";
-for(const [id,v] of Object.entries(PRESETS))$(id).onclick=()=>{for(const k in v){$(k).value=v[k];C[k]=v[k]}write("cfg2",Object.fromEntries(Object.keys(FIELDS).map(k=>[k,Number($(k).value)])));log("Preset applied:",id.slice(1))};
+for(const [id,v] of Object.entries(PRESETS))$(id).onclick=()=>{for(const k in v){$(k).value=v[k];C[k]=v[k]}write("cfg3",Object.fromEntries(Object.keys(FIELDS).map(k=>[k,Number($(k).value)])));log("Preset applied:",id.slice(1))};
 let monitoring=false,heard=0,scanned=0,passed=0;const creators=new Set();
-function passes(v){
- scanned++;const mc=v.marketCapSol,dev=v.solAmount,name=((v.name||"")+" "+(v.symbol||"")).toLowerCase(),who=v.traderPublicKey;
- const repeat=who&&creators.has(who);if(who)creators.add(who);
- const ok=!repeat&&!(C.minMc&&mc<C.minMc)&&!(C.maxMc&&mc>C.maxMc)&&!(C.maxDev&&dev>C.maxDev)&&!$("block").value.toLowerCase().split(",").some(w=>w.trim()&&name.includes(w.trim()));
- if(ok)passed++;$("scan").textContent=`Scanned ${scanned} · passed filters ${passed}`;return ok;
-}
+function passes(){scanned++;$("scan").textContent=`Scanned ${scanned} launches`;return true}
 $("jkey").value=read("jkey")||"";$("rpc").value=read("rpc")||"";
 
 let C={},S,KP=null,LIVE=false,buying=false,ws=null,running=false,pending=0,last=0,queue=Promise.resolve(),gate=Promise.resolve(),wake=null;
@@ -99,11 +82,6 @@ function draw(mints,px){
 const reasons={};
 function why(){
  let t="";
- if(S&&running){const p=Object.values(S.positions),risk=p.reduce((n,x)=>n+x.cost,0);
-  if(p.length>=C.maxOpen)t=`Paused: ${p.length} coins open (max ${C.maxOpen}). Sell one or raise the limit.`;
-  else if(C.maxDay&&S.trades>=C.maxDay)t=`Paused: daily buy limit reached (${C.maxDay}).`;
-  else if(C.dayLoss&&-S.pnl+risk+C.buy>C.dayLoss)t="Paused: daily loss limit reached.";
- }
  const top=Object.entries(reasons).sort((x,y)=>y[1]-x[1]).slice(0,4).map(([k,n])=>`${n}× ${k}`);
  $("why").textContent=[t,top.length?"Skipped: "+top.join(" · "):""].filter(Boolean).join("\n");
 }
@@ -174,28 +152,20 @@ async function swap(src,dst,amount,slip){
  if(res.status!=="Success")throw Error("swap failed "+(res.error||res.code));
  log("tx",res.signature);return res.totalOutputAmount||res.outputAmountResult||o.outAmount;
 }
-function canBuy(mint){
- newDay();const p=Object.values(S.positions),risk=p.reduce((n,x)=>n+x.cost,0);
- return running&&!S.positions[mint]&&!(S.seen||[]).includes(mint)&&p.length<C.maxOpen&&(!C.maxDay||S.trades<C.maxDay)&&(!C.dayLoss||-S.pnl+risk+C.buy<=C.dayLoss);
-}
+function canBuy(mint){newDay();return running&&!S.positions[mint]&&!(S.seen||[]).includes(mint)}
 async function consider(mint,symbol){
- const t0=Date.now();
- if(C.mom){
-  await sleep(2000);const [first]=await prices([mint]);if(!first)return log("skip",symbol,"no price data");
-  let up=false;
-  while(!up&&canBuy(mint)&&Date.now()-t0<Math.max(C.wait,5)*1000){await sleep(3000);const [now]=await prices([mint]);up=!!now&&(now/first-1)*100>=C.mom}
-  if(!up)return log("skip",symbol,"no momentum");
- }else await sleep(Math.max(C.wait,1)*1000);
- if(!canBuy(mint))return;
- if(!await safe(mint).catch(async()=>{await sleep(2000);return safe(mint)}))return log("skip",symbol,"unsafe token");
+ const lam=Math.round(C.buy*1e9);let q;
+ // brand-new coins can take a few seconds to become tradable, so retry
+ for(let i=0;i<6&&!q&&canBuy(mint);i++){
+  try{const r=await order(SOL,mint,lam,C.slip);if(!(Number(r.outAmount)>0))throw Error(r.errorMessage||"no route");q=r}
+  catch(e){if(i===5)return log("skip",symbol,e.message);await sleep(2000)}
+ }
+ if(!q)return;
  await locked(async()=>{
-  if(!canBuy(mint)||Date.now()-t0>(C.wait+20)*1000)return;
-  const lam=Math.round(C.buy*1e9),q=await order(SOL,mint,lam,C.slip).catch(async()=>{await sleep(1500);return order(SOL,mint,lam,C.slip)}),back=await order(mint,SOL,q.outAmount,C.slip);
-  if(1-back.outAmount/lam>C.trip/100)return log("skip",symbol,"costly round trip");
-  if(LIVE&&(await rpc("getBalance",[KP.publicKey.toBase58()])).value/1e9<C.buy+.03)return log("Balance too low");
-  if(!running)return;
+  if(!canBuy(mint))return;
+  if(LIVE&&(await rpc("getBalance",[KP.publicKey.toBase58()])).value/1e9<C.buy+.01)return log("skip",symbol,"wallet balance too low");
   S.positions[mint]={symbol,tokens:q.outAmount,cost:C.buy,peak:C.buy,opened:Date.now(),fails:0};S.trades++;S.seen=[mint,...(S.seen||[])].slice(0,300);save();
-  if(LIVE)try{await swap(SOL,mint,lam,C.slip)}catch(e){log("Buy unconfirmed, will check wallet:",e.message);S.positions[mint].unsure=true}
+  if(LIVE)try{await swap(SOL,mint,lam,C.slip)}catch(e){log("skip",symbol,"buy unconfirmed: "+e.message);S.positions[mint].unsure=true}
   S.positions[mint].px0=(await prices([mint]).catch(()=>[]))[0];save();
   log("BOUGHT",symbol,mint);trade(`🟢 BUY ${symbol} · ${C.buy} SOL · MC ${mcap(S.positions[mint].px0)}`);
  });
@@ -208,13 +178,14 @@ async function check(mint,force,px,pct=100){
  const fast=px&&p.px0;
  const part=force?pct/100:1;
  if(part<1){amt=String(BigInt(amt)*BigInt(pct)/100n)}
- let value=fast?p.cost*px/p.px0*.97:await quote().catch(e=>{if(force&&!LIVE)return (p.value??p.cost)*part;throw e});
+ let value=force&&!LIVE?(p.value??p.cost)*part:fast?p.cost*px/p.px0*.97:await quote();
  if(!force){p.value=value;p.peak=Math.max(p.peak,value)}
  const ch=(value/p.cost-1)*100;
  const why=force?(part<1?`sold ${pct}%`:"manual sell"):C.tp&&ch>=C.tp?"take profit":C.sl&&ch<=-C.sl?"stop loss":
   (p.peak/p.cost-1)*100>=C.trailAt&&value<=p.peak*(1-C.trail/100)?"trailing stop":C.hold&&Date.now()-p.opened>=C.hold*1000?"time limit":null;
  if(!why)return save();
- if(!LIVE&&fast)value=await quote().catch(e=>{if(force)return value*part;throw e});
+ if(!LIVE&&fast&&!force)value=await quote();
+ if(S.positions[mint]!==p)return;
  if(!LIVE)value-=.0004; // rough network fees, so paper is less flattering
  if(LIVE){
   let ok=false;
@@ -238,7 +209,7 @@ async function monitor(){
 function listen(){
  ws=new WebSocket("wss://pumpportal.fun/api/data");
  ws.onopen=()=>{ws.send(JSON.stringify({method:"subscribeNewToken"}));log("Watching new listings")};
- ws.onmessage=e=>{heard=Date.now();const v=JSON.parse(e.data);if(v.mint&&passes(v)&&pending<10&&canBuy(v.mint)){pending++;log("watching",v.symbol||"?");consider(v.mint,v.symbol||"?").catch(x=>log("skip:",x.message)).finally(()=>pending--)}};
+ ws.onmessage=e=>{heard=Date.now();const v=JSON.parse(e.data);if(v.mint&&passes(v)&&pending<5&&canBuy(v.mint)){pending++;log("watching",v.symbol||"?");consider(v.mint,v.symbol||"?").catch(x=>log("skip:",x.message)).finally(()=>pending--)}};
  ws.onclose=()=>{if(running)setTimeout(()=>{if(running&&ws.readyState===3)listen()},5000)};
 }
 function b58(s){
@@ -259,7 +230,7 @@ $("start").onclick=()=>{
   for(const k in FIELDS){C[k]=Number($(k).value);if(!(C[k]>=0))throw Error("Check the settings")}
   if(!$("jkey").value||!$("rpc").value){tab(1);$("setup").open=true;throw Error("Add your API key and RPC URL in Settings")}
   if(live&&!KP){KP=solanaWeb3.Keypair.fromSecretKey(b58($("pk").value.trim()));$("pk").value="";log("Wallet",KP.publicKey.toBase58())}
-  write("cfg2",C);write("block",$("block").value);write("jkey",$("jkey").value);write("rpc",$("rpc").value);
+  write("cfg3",C);write("jkey",$("jkey").value);write("rpc",$("rpc").value);
   LIVE=live;S=S||read(live?"live":"paper")||{day:"",pnl:0,trades:0,positions:{}};
   running=true;heard=Date.now();$("setup").open=false;$("mode").textContent=live?"(LIVE)":"(paper)";newDay();render();keepAwake();listen();if(!monitoring){monitoring=true;monitor()}
  }catch(e){log(e.message);trade("⚠️ "+e.message)}
@@ -274,9 +245,39 @@ function sellCoins(pct,pick=()=>true){
  const list=Object.keys(S.positions).filter(m=>pick(S.positions[m]));
  if(!list.length)return trade("Nothing to sell");
  trade(`Selling ${list.length} coin(s)…`);
- for(const m of list)locked(()=>check(m,true,null,pct)).catch(e=>{trade("⚠️ Sell error: "+e.message);log("Sell error:",e.message)});
+ for(const m of list)(LIVE?locked(()=>check(m,true,null,pct)):check(m,true,null,pct)).catch(e=>{trade("⚠️ Sell error: "+e.message);log("Sell error:",e.message)});
 }
-$("sell").onclick=()=>{$("stop").onclick();sellCoins(100)};
+const KEEP=[SOL,"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v","Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"];
+async function sellWallet(){
+ const held={};
+ for(const programId of ["TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA","TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"]){
+  const r=await rpc("getTokenAccountsByOwner",[KP.publicKey.toBase58(),{programId},{encoding:"jsonParsed",commitment:"confirmed"}]);
+  for(const a of r.value){const i=a.account.data.parsed.info;if(i.tokenAmount.amount!=="0"&&!KEEP.includes(i.mint))held[i.mint]=(held[i.mint]||0n)+BigInt(i.tokenAmount.amount)}
+ }
+ const list=Object.entries(held);trade(list.length?`Selling ${list.length} token(s) from your wallet…`:"Wallet holds no tokens to sell");
+ let failed=0;
+ for(const [mint,amt] of list){
+  const p=S.positions[mint],name=p?p.symbol:mint.slice(0,6);let got=null,err;
+  for(let i=0;i<3&&got===null;i++)try{got=(await swap(mint,SOL,String(amt),Math.min(C.slip+5*i,30)))/1e9}catch(e){err=e.message}
+  if(got===null){failed++;trade(`⚠️ Could not sell ${name}: ${err}`);continue}
+  if(p)close(mint,got-p.cost,"sell all");
+  trade(`🔴 SOLD ${name} for ${got.toFixed(4)} SOL`);
+ }
+ if(list.length)trade(failed?`${failed} token(s) still held. Tap Sell all again.`:"All sold");
+ sellBox();
+}
+let armed=0;
+$("sell").onclick=()=>{
+ $("stop").onclick();
+ if(!$("live").checked&&!LIVE){sellCoins(100);$("charts").replaceChildren();return}
+ if(Date.now()-armed>5000){armed=Date.now();return trade("⚠️ Tap Sell all again to sell EVERY token in this wallet")}
+ armed=0;
+ try{
+  if(!KP){KP=solanaWeb3.Keypair.fromSecretKey(b58($("pk").value.trim()));$("pk").value=""}
+  if(!S){LIVE=true;S=read("live")||{day:"",pnl:0,trades:0,positions:{}};for(const k in FIELDS)C[k]=Number($(k).value)}
+ }catch(e){return trade("⚠️ Paste your private key in Settings first")}
+ locked(sellWallet).catch(e=>trade("⚠️ Sell all failed: "+e.message));
+};
 $("win").onclick=()=>sellCoins(100,p=>(p.value??p.cost)>p.cost);
 $("lose").onclick=()=>sellCoins(100,p=>(p.value??p.cost)<=p.cost);
 let boxKey="";
