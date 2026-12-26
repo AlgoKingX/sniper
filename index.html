@@ -38,6 +38,8 @@ h2{display:flex;justify-content:space-between;align-items:center;letter-spacing:
 <div id="trade">
 <section><div id="pos">Not running. Keep this page on screen while it trades.</div>
 <button id="start">Start</button><button id="stop">Stop buying</button><button id="sell">Sell all</button></section>
+<div id="charts"></div>
+<section><b>Buys and sells</b><div id="tlog" style="font-size:13px;white-space:pre-wrap;max-height:220px;overflow:auto">No trades yet this session.</div></section>
 <details open id="setup"><summary>Setup</summary>
 <p><label>Jupiter API key<input id="jkey" type="password"></label>
 <label>RPC URL<input id="rpc" type="url" placeholder="https://…"></label>
@@ -53,7 +55,7 @@ h2{display:flex;justify-content:space-between;align-items:center;letter-spacing:
 const $=id=>document.getElementById(id), SOL="So11111111111111111111111111111111111111112", JUP="https://api.jup.ag/swap/v2";
 const FIELDS={buy:["SOL per trade",.02],maxOpen:["Max open",2],maxDay:["Max trades/day",10],dayLoss:["Daily loss limit SOL",.08],
  tp:["Take profit %",50],sl:["Stop loss %",25],trailAt:["Trail starts %",25],trail:["Trail drop %",15],
- hold:["Max hold (sec)",600],wait:["Wait before buy (sec)",30],trip:["Max round-trip loss %",12],slip:["Slippage %",10]};
+ hold:["Max hold (sec)",600],wait:["Wait before buy (sec)",30],trip:["Max round-trip loss %",12],slip:["Slippage %",10],mom:["Min rise before buy %",5]};
 const read=k=>{try{return JSON.parse(localStorage.getItem(k))}catch{return null}};
 const write=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{log("Could not save state")}};
 const saved=read("cfg")||{};
@@ -67,6 +69,23 @@ $("jkey").value=read("jkey")||"";$("rpc").value=read("rpc")||"";
 let C={},S,KP=null,LIVE=false,buying=false,ws=null,running=false,pending=0,last=0,queue=Promise.resolve(),gate=Promise.resolve(),wake=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const locked=fn=>{const p=queue.then(fn);queue=p.catch(()=>{});return p};
+const hist={};let usd=0,usdAt=0;
+const mcap=px=>!px?"—":usd?"$"+Math.round(px*1e6*usd).toLocaleString():(px*1e6).toFixed(1)+" SOL";
+function trade(text){const t=$("tlog");t.textContent=new Date().toLocaleTimeString()+" "+text+"\n"+(t.textContent.startsWith("No trades")?"":t.textContent).slice(0,4000)}
+function draw(mints,px){
+ if(Date.now()-usdAt>60000){usdAt=Date.now();order(SOL,"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",1e9,1).then(q=>usd=q.outAmount/1e6).catch(()=>{})}
+ $("charts").replaceChildren(...mints.filter(m=>S.positions[m]).map(m=>{
+  const i=mints.indexOf(m),p=S.positions[m],h=hist[m]=hist[m]||[];
+  if(px[i]){h.push(px[i]);if(h.length>300)h.shift()}
+  const box=document.createElement("section"),head=document.createElement("div"),g=document.createElement("div"),a=document.createElement("a");
+  const ch=((p.value??p.cost)/p.cost-1)*100;
+  head.textContent=`${p.symbol}  ${ch.toFixed(0)}%  ·  MC ${mcap(h[h.length-1])}`;
+  const all=[...h,p.px0||h[0]],lo=Math.min(...all),span=Math.max(...all)-lo||1,y=v=>(78-(v-lo)/span*76).toFixed(1);
+  if(h.length>1)g.innerHTML=`<svg viewBox="0 0 300 80" width="100%"><line x1="0" x2="300" y1="${y(p.px0||h[0])}" y2="${y(p.px0||h[0])}" stroke="gray" stroke-dasharray="4"/><polyline fill="none" stroke="${ch>=0?"#22c55e":"#ef4444"}" stroke-width="2" points="${h.map((v,j)=>(j/(h.length-1)*300).toFixed(1)+","+y(v)).join(" ")}"/></svg>`;
+  a.href="https://pump.fun/coin/"+encodeURIComponent(m);a.target="_blank";a.rel="noopener";a.textContent="Full chart on pump.fun";
+  box.append(head,g,a);return box;
+ }));
+}
 function log(...a){$("log").textContent=(new Date().toLocaleTimeString()+" "+a.join(" ")+"\n"+$("log").textContent).slice(0,6000)}
 const save=()=>{write(LIVE?"live":"paper",S);render();stats()};
 function close(mint,pnl,why){
@@ -111,6 +130,14 @@ async function balance(mint){
  const r=await rpc("getTokenAccountsByOwner",[KP.publicKey.toBase58(),{mint},{encoding:"jsonParsed",commitment:"confirmed"}]);
  return r.value.reduce((n,a)=>n+BigInt(a.account.data.parsed.info.tokenAmount.amount),0n).toString();
 }
+// Live price straight from each coin's pump.fun bonding curve (null once it has migrated)
+async function prices(mints){
+ const P=solanaWeb3.PublicKey,prog=new P("6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P");
+ const keys=mints.map(m=>P.findProgramAddressSync([new TextEncoder().encode("bonding-curve"),new P(m).toBytes()],prog)[0].toBase58());
+ const r=await rpc("getMultipleAccounts",[keys,{encoding:"base64",commitment:"processed"}]);
+ return r.value.map(a=>{if(!a)return null;const d=Uint8Array.from(atob(a.data[0]),c=>c.charCodeAt(0)),v=new DataView(d.buffer);
+  return d[48]?null:Number(v.getBigUint64(16,true))/Number(v.getBigUint64(8,true))});
+}
 async function safe(mint){
  const i=(await rpc("getAccountInfo",[mint,{encoding:"jsonParsed"}])).value.data.parsed.info;
  return !i.mintAuthority&&!i.freezeAuthority&&!(i.extensions||[]).some(e=>
@@ -127,12 +154,16 @@ async function swap(src,dst,amount,slip){
 }
 function canBuy(mint){
  newDay();const p=Object.values(S.positions),risk=p.reduce((n,x)=>n+x.cost,0);
- return running&&!S.positions[mint]&&p.length<C.maxOpen&&S.trades<C.maxDay&&-S.pnl+risk+C.buy<=C.dayLoss;
+ return running&&!S.positions[mint]&&!(S.seen||[]).includes(mint)&&p.length<C.maxOpen&&S.trades<C.maxDay&&-S.pnl+risk+C.buy<=C.dayLoss;
 }
 async function consider(mint,symbol){
  const t0=Date.now();
+ await sleep(2000);
+ const [first]=await prices([mint]);
  await sleep(C.wait*1000);
  if(!canBuy(mint))return;
+ const [now]=await prices([mint]);
+ if(!first||!now||(now/first-1)*100<C.mom)return log("skip",symbol,"no momentum");
  if(!await safe(mint))return log("skip",symbol,"unsafe token");
  await locked(async()=>{
   if(!canBuy(mint)||Date.now()-t0>(C.wait+20)*1000)return;
@@ -140,31 +171,35 @@ async function consider(mint,symbol){
   if(1-back.outAmount/lam>C.trip/100)return log("skip",symbol,"costly round trip");
   if(LIVE&&(await rpc("getBalance",[KP.publicKey.toBase58()])).value/1e9<C.buy+.03)return log("Balance too low");
   if(!running)return;
-  S.positions[mint]={symbol,tokens:q.outAmount,cost:C.buy,peak:C.buy,opened:Date.now(),fails:0};S.trades++;save();
-  if(LIVE)try{await swap(SOL,mint,lam,C.slip)}catch(e){
-   log("Buy error, checking wallet:",e.message);await sleep(60000);
-   if(await balance(mint)==="0"){delete S.positions[mint];return save()}
-  }
-  log("BOUGHT",symbol,mint);
+  S.positions[mint]={symbol,tokens:q.outAmount,cost:C.buy,peak:C.buy,opened:Date.now(),fails:0};S.trades++;S.seen=[mint,...(S.seen||[])].slice(0,300);save();
+  if(LIVE)try{await swap(SOL,mint,lam,C.slip)}catch(e){log("Buy unconfirmed, will check wallet:",e.message);S.positions[mint].unsure=true}
+  S.positions[mint].px0=(await prices([mint]).catch(()=>[]))[0];save();
+  log("BOUGHT",symbol,mint);trade(`🟢 BUY ${symbol} · ${C.buy} SOL · MC ${mcap(S.positions[mint].px0)}`);
  });
 }
-async function check(mint,force){
+async function check(mint,force,px){
  const p=S.positions[mint];if(!p)return;
  let amt=p.tokens;
- if(LIVE){amt=await balance(mint);if(amt==="0"){if(Date.now()-p.opened>90000){close(mint,-p.cost,"missing from wallet")}return}}
- let value=(await order(mint,SOL,amt,C.slip)).outAmount/1e9;
+ if(LIVE){amt=await balance(mint);if(amt==="0"){if(Date.now()-p.opened>90000){if(p.unsure){delete S.positions[mint];save()}else close(mint,-p.cost,"missing from wallet")}return}}
+ const quote=async()=>(await order(mint,SOL,amt,C.slip)).outAmount/1e9;
+ const fast=px&&p.px0;
+ let value=fast?p.cost*px/p.px0*.97:await quote();
  p.value=value;p.peak=Math.max(p.peak,value);
  const ch=(value/p.cost-1)*100;
  const why=force?"sell all":ch>=C.tp?"take profit":ch<=-C.sl?"stop loss":
   (p.peak/p.cost-1)*100>=C.trailAt&&value<=p.peak*(1-C.trail/100)?"trailing stop":Date.now()-p.opened>=C.hold*1000?"time limit":null;
  if(!why)return save();
+ if(!LIVE&&fast)value=await quote();
+ if(!LIVE)value-=.0004; // rough network fees, so paper is less flattering
  if(LIVE)try{value=(await swap(mint,SOL,amt,Math.min(C.slip+5*p.fails,30)))/1e9}catch(e){p.fails++;save();return log("SELL FAILED",p.symbol,e.message)}
- close(mint,value-p.cost,why);log("SOLD",p.symbol,why,((value/p.cost-1)*100).toFixed(0)+"%");
+ close(mint,value-p.cost,why);trade(`🔴 SELL ${p.symbol} · ${((value/p.cost-1)*100).toFixed(0)}% · ${why} · MC ${mcap(px||hist[mint]?.at(-1))}`);log("SOLD",p.symbol,why,((value/p.cost-1)*100).toFixed(0)+"%");
 }
 async function monitor(){
  for(;;){
-  for(const m of Object.keys(S.positions))await locked(()=>check(m)).catch(e=>log(S.positions[m]?.symbol||"",e.message));
-  await sleep(2000);
+  const m=Object.keys(S.positions),px=m.length?await prices(m).catch(()=>[]):[];
+  for(let i=0;i<m.length;i++)await locked(()=>check(m[i],false,px[i])).catch(e=>log(S.positions[m[i]]?.symbol||"",e.message));
+  draw(m,px);
+  await sleep(700);
  }
 }
 function listen(){
