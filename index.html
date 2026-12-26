@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Sniper</title>
+<style>
+:root{color-scheme:light dark;--bg:#f2f2f7;--card:#fff;--fg:#111;font:16px -apple-system,sans-serif}
+@media(prefers-color-scheme:dark){:root{--bg:#000;--card:#1c1c1e;--fg:#f5f5f7}}
+body{margin:0 auto;max-width:460px;background:var(--bg);color:var(--fg);padding:max(16px,env(safe-area-inset-top)) 16px 40px}
+section,details{background:var(--card);border-radius:16px;padding:14px;margin-bottom:12px}
+input,button{font:inherit;box-sizing:border-box;border:0;border-radius:12px;padding:12px}
+input:not([type=checkbox]){width:100%;margin:4px 0 10px;background:var(--bg);color:var(--fg)}
+button{width:100%;margin-top:8px;font-weight:600;background:#8883;color:var(--fg)}
+#start{background:#16a34a;color:#fff;font-size:20px;padding:16px}#sell{background:#dc2626;color:#fff}
+.g{display:grid;grid-template-columns:1fr 1fr;gap:0 10px;font-size:13px;align-items:end}
+#log{font:12px ui-monospace,monospace;white-space:pre-wrap;word-break:break-all;max-height:240px;overflow:auto}
+h2{margin:0 0 12px}summary{font-weight:600}
+</style></head><body>
+<h2>Sniper <span id="mode">(stopped)</span></h2>
+<div style="display:flex;gap:8px;margin-bottom:12px"><button id="tabT">Trade</button><button id="tabP">Profit</button></div>
+<div id="profit" hidden>
+<section style="text-align:center"><div id="pmode"></div><div id="total" style="font-size:34px;font-weight:700">0.0000 SOL</div><div id="stats"></div></section>
+<section><div id="hist">No closed trades yet.</div></section>
+</div>
+<div id="trade">
+<section><div id="pos">Not running. Keep this page on screen while it trades.</div>
+<button id="start">Start</button><button id="stop">Stop buying</button><button id="sell">Sell all</button></section>
+<details open><summary>Setup</summary>
+<p><label>Jupiter API key<input id="jkey" type="password"></label>
+<label>RPC URL<input id="rpc" type="url" placeholder="https://…"></label>
+<label><input id="live" type="checkbox"> Use real money</label></p>
+<label>Burner private key (real money only)<input id="pk" type="password" autocomplete="off"></label>
+<button id="test">Test connection</button></details>
+<section><div class="g" id="settings"></div></section>
+<details><summary>Advanced</summary><div class="g" id="adv"></div></details>
+<section><div id="log"></div></section>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/@solana/web3.js@1.98.0/lib/index.iife.min.js"></script>
+<script>
+const $=id=>document.getElementById(id), SOL="So11111111111111111111111111111111111111112", JUP="https://api.jup.ag/swap/v2";
+const FIELDS={buy:["SOL per trade",.02],maxOpen:["Max open",2],maxDay:["Max trades/day",10],dayLoss:["Daily loss limit SOL",.08],
+ tp:["Take profit %",50],sl:["Stop loss %",25],trailAt:["Trail starts %",25],trail:["Trail drop %",15],
+ hold:["Max hold (sec)",600],wait:["Wait before buy (sec)",30],trip:["Max round-trip loss %",12],slip:["Slippage %",10]};
+const read=k=>{try{return JSON.parse(localStorage.getItem(k))}catch{return null}};
+const write=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{log("Could not save state")}};
+const saved=read("cfg")||{};
+for(const [k,[name,def]] of Object.entries(FIELDS)){
+ const l=document.createElement("label");l.textContent=name;
+ const i=document.createElement("input");i.id=k;i.type="number";i.step="any";i.value=saved[k]??def;
+ l.append(i);$(["buy","tp","sl","dayLoss"].includes(k)?"settings":"adv").append(l);
+}
+$("jkey").value=read("jkey")||"";$("rpc").value=read("rpc")||"";
+
+let C={},S,KP=null,LIVE=false,buying=false,ws=null,running=false,pending=0,last=0,queue=Promise.resolve(),gate=Promise.resolve(),wake=null;
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const locked=fn=>{const p=queue.then(fn);queue=p.catch(()=>{});return p};
+function log(...a){$("log").textContent=(new Date().toLocaleTimeString()+" "+a.join(" ")+"\n"+$("log").textContent).slice(0,6000)}
+const save=()=>{write(LIVE?"live":"paper",S);render();stats()};
+function close(mint,pnl,why){
+ const p=S.positions[mint];S.pnl+=pnl;
+ (S.history=S.history||[]).unshift({s:p.symbol,pnl,pct:pnl/p.cost*100,why,t:Date.now()});
+ S.history=S.history.slice(0,500);S.total=(S.total||0)+pnl;S.count=(S.count||0)+1;S.wins=(S.wins||0)+(pnl>0?1:0);
+ delete S.positions[mint];save();
+}
+function stats(){
+ const live=S?LIVE:$("live").checked,d=S||read(live?"live":"paper")||{},total=d.total||0,n=d.count||0;
+ $("pmode").textContent=live?"Real money (before fees)":"Paper (simulated)";
+ $("total").textContent=(total>0?"+":"")+total.toFixed(4)+" SOL";
+ $("total").style.color=total>0?"#16a34a":total<0?"#dc2626":"";
+ $("stats").textContent=`Today ${(d.day===new Date().toDateString()?d.pnl:0).toFixed(4)} · ${n} closed · ${n?Math.round((d.wins||0)/n*100):0}% wins`;
+ $("hist").textContent=(d.history||[]).map(h=>`${h.pnl>0?"🟢":"🔴"} ${h.s}  ${h.pct.toFixed(0)}%  ${h.pnl.toFixed(4)} SOL · ${h.why}`).join("\n")||"No closed trades yet.";
+ $("hist").style.whiteSpace="pre-wrap";
+}
+const tab=p=>{$("profit").hidden=!p;$("trade").hidden=p;stats()};
+$("tabT").onclick=()=>tab(false);$("tabP").onclick=()=>tab(true);$("live").onchange=stats;
+function render(){$("pos").textContent=S?`Today: ${S.pnl.toFixed(4)} SOL, ${S.trades} trades. Open: ${Object.values(S.positions).map(p=>p.symbol+" "+(((p.value??p.cost)/p.cost-1)*100).toFixed(0)+"%").join(", ")||"none"}`:""}
+function newDay(){const d=new Date().toDateString();if(S.day!==d){Object.assign(S,{day:d,pnl:0,trades:0});save()}}
+
+async function jup(path,opt={}){
+ const turn=gate.then(async()=>{await sleep(Math.max(0,1100-(Date.now()-last)));last=Date.now()});gate=turn;await turn;
+ const r=await fetch(JUP+path,{...opt,headers:{"x-api-key":$("jkey").value.trim(),...opt.headers},signal:AbortSignal.timeout(30000)});
+ const b=await r.json();if(!r.ok)throw Error("Jupiter "+r.status+" "+JSON.stringify(b));return b;
+}
+const order=(src,dst,amount,slip,taker)=>jup("/order?"+new URLSearchParams({inputMint:src,outputMint:dst,amount:String(amount),slippageBps:String(Math.round(slip*100)),...(taker&&{taker})}));
+async function rpc(method,params){
+ const r=await fetch($("rpc").value.trim(),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:1,method,params}),signal:AbortSignal.timeout(30000)});
+ const b=await r.json();if(b.error)throw Error(b.error.message);return b.result;
+}
+async function balance(mint){
+ const r=await rpc("getTokenAccountsByOwner",[KP.publicKey.toBase58(),{mint},{encoding:"jsonParsed",commitment:"confirmed"}]);
+ return r.value.reduce((n,a)=>n+BigInt(a.account.data.parsed.info.tokenAmount.amount),0n).toString();
+}
+async function safe(mint){
+ const i=(await rpc("getAccountInfo",[mint,{encoding:"jsonParsed"}])).value.data.parsed.info;
+ return !i.mintAuthority&&!i.freezeAuthority&&!(i.extensions||[]).some(e=>
+  ["permanentDelegate","nonTransferable","defaultAccountState","pausableConfig","transferFeeConfig"].includes(e.extension)||(e.extension==="transferHook"&&e.state.programId));
+}
+async function swap(src,dst,amount,slip){
+ const o=await order(src,dst,amount,slip,KP.publicKey.toBase58());
+ if(!o.transaction)throw Error(o.errorMessage||"no transaction");
+ const tx=solanaWeb3.VersionedTransaction.deserialize(Uint8Array.from(atob(o.transaction),c=>c.charCodeAt(0)));
+ tx.sign([KP]);
+ const res=await jup("/execute",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({signedTransaction:btoa(String.fromCharCode(...tx.serialize())),requestId:o.requestId})});
+ if(res.status!=="Success")throw Error("swap failed "+(res.error||res.code));
+ log("tx",res.signature);return res.totalOutputAmount||res.outputAmountResult||o.outAmount;
+}
+function canBuy(mint){
+ newDay();const p=Object.values(S.positions),risk=p.reduce((n,x)=>n+x.cost,0);
+ return running&&!S.positions[mint]&&p.length<C.maxOpen&&S.trades<C.maxDay&&-S.pnl+risk+C.buy<=C.dayLoss;
+}
+async function consider(mint,symbol){
+ await sleep(C.wait*1000);
+ await locked(async()=>{
+  if(!canBuy(mint)||!await safe(mint))return;
+  const lam=Math.round(C.buy*1e9),q=await order(SOL,mint,lam,C.slip),back=await order(mint,SOL,q.outAmount,C.slip);
+  if(1-back.outAmount/lam>C.trip/100)return log("skip",symbol,"costly round trip");
+  if(LIVE&&(await rpc("getBalance",[KP.publicKey.toBase58()])).value/1e9<C.buy+.03)return log("Balance too low");
+  if(!running)return;
+  S.positions[mint]={symbol,tokens:q.outAmount,cost:C.buy,peak:C.buy,opened:Date.now(),fails:0};S.trades++;save();
+  if(LIVE)try{await swap(SOL,mint,lam,C.slip)}catch(e){
+   log("Buy error, checking wallet:",e.message);await sleep(60000);
+   if(await balance(mint)==="0"){delete S.positions[mint];return save()}
+  }
+  log("BOUGHT",symbol,mint);
+ });
+}
+async function check(mint,force){
+ const p=S.positions[mint];if(!p)return;
+ let amt=p.tokens;
+ if(LIVE){amt=await balance(mint);if(amt==="0"){if(Date.now()-p.opened>90000){close(mint,-p.cost,"missing from wallet")}return}}
+ let value=(await order(mint,SOL,amt,C.slip)).outAmount/1e9;
+ p.value=value;p.peak=Math.max(p.peak,value);
+ const ch=(value/p.cost-1)*100;
+ const why=force?"sell all":ch>=C.tp?"take profit":ch<=-C.sl?"stop loss":
+  (p.peak/p.cost-1)*100>=C.trailAt&&value<=p.peak*(1-C.trail/100)?"trailing stop":Date.now()-p.opened>=C.hold*1000?"time limit":null;
+ if(!why)return save();
+ if(LIVE)try{value=(await swap(mint,SOL,amt,Math.min(C.slip+5*p.fails,30)))/1e9}catch(e){p.fails++;save();return log("SELL FAILED",p.symbol,e.message)}
+ close(mint,value-p.cost,why);log("SOLD",p.symbol,why,((value/p.cost-1)*100).toFixed(0)+"%");
+}
+async function monitor(){
+ for(;;){
+  for(const m of Object.keys(S.positions))await locked(()=>check(m)).catch(e=>log(S.positions[m]?.symbol||"",e.message));
+  await sleep(2000);
+ }
+}
+function listen(){
+ ws=new WebSocket("wss://pumpportal.fun/api/data");
+ ws.onopen=()=>{ws.send(JSON.stringify({method:"subscribeNewToken"}));log("Watching new listings")};
+ ws.onmessage=e=>{const v=JSON.parse(e.data);if(v.mint&&pending<2&&canBuy(v.mint)){pending++;consider(v.mint,v.symbol||"?").catch(x=>log("skip:",x.message)).finally(()=>pending--)}};
+ ws.onclose=()=>{if(running)setTimeout(()=>{if(running&&ws.readyState===3)listen()},5000)};
+}
+function b58(s){
+ const A="123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";let n=0n;
+ for(const c of s){const i=A.indexOf(c);if(i<0)throw Error("Invalid key");n=n*58n+BigInt(i)}
+ const out=[];while(n){out.unshift(Number(n&255n));n>>=8n}
+ for(const c of s){if(c!=="1")break;out.unshift(0)}
+ return Uint8Array.from(out);
+}
+async function keepAwake(){try{wake=await navigator.wakeLock.request("screen")}catch{log("Set Auto-Lock to Never while running")}}
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&(running||(S&&Object.keys(S.positions).length))){keepAwake();log("Back on screen: rechecking")}});
+
+$("start").onclick=()=>{
+ if(running)return;
+ try{
+  const live=$("live").checked;
+  if(S&&live!==LIVE)throw Error("Reload the page to switch between paper and live");
+  for(const k in FIELDS){C[k]=Number($(k).value);if(!(C[k]>=0))throw Error("Check the settings")}
+  if(!$("jkey").value||!$("rpc").value)throw Error("Add your API key and RPC URL");
+  if(live&&!KP){KP=solanaWeb3.Keypair.fromSecretKey(b58($("pk").value.trim()));$("pk").value="";log("Wallet",KP.publicKey.toBase58())}
+  write("cfg",C);write("jkey",$("jkey").value);write("rpc",$("rpc").value);
+  const first=!S;LIVE=live;S=S||read(live?"live":"paper")||{day:"",pnl:0,trades:0,positions:{}};
+  running=true;$("mode").textContent=live?"(LIVE)":"(paper)";newDay();render();keepAwake();listen();if(first)monitor();
+ }catch(e){log(e.message)}
+};
+$("stop").onclick=()=>{running=false;ws?.close();$("mode").textContent="(exits only)";log("Buying stopped")};
+$("sell").onclick=()=>{if(!S)return;$("stop").onclick();for(const m of Object.keys(S.positions))locked(()=>check(m,true)).catch(e=>log("Sell error:",e.message))};
+$("test").onclick=async()=>{
+ const t=async(n,f)=>{try{await f();log("OK:",n)}catch(e){log("FAILED:",n,"-",e.message)}};
+ await t("wallet library",async()=>{if(!window.solanaWeb3)throw Error("not loaded")});
+ await t("Jupiter",()=>order(SOL,"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",1e7,1));
+ await t("RPC",()=>rpc("getLatestBlockhash",[]));
+ await t("new listings feed",()=>new Promise((ok,no)=>{const w=new WebSocket("wss://pumpportal.fun/api/data");const x=setTimeout(()=>{w.close();no(Error("timeout"))},8000);w.onopen=()=>{clearTimeout(x);w.close();ok()};w.onerror=()=>{clearTimeout(x);no(Error("blocked or offline"))}}));
+};
+</script></body></html>
